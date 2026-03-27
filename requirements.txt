@@ -1,0 +1,10 @@
+torch>=2.1.0
+transformer_lens>=2.0.0
+sae_lens>=4.0.0
+transformers>=4.38.0
+huggingface_hub
+numpy
+matplotlib
+seaborn
+pandas
+tqdm
