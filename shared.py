@@ -42,7 +42,6 @@ def get_residual(model: HookedTransformer, text: str, layer: int = LAYER) -> tor
     """Get residual stream at final token position for a given layer."""
     _, cache = model.run_with_cache(text, prepend_bos=True)
     hook_name = f"blocks.{layer}.hook_resid_post"
-    # Shape: (batch=1, seq_len, d_model) -> take last token
     resid = cache[hook_name][0, -1, :]  # (d_model,)
     return resid
 
