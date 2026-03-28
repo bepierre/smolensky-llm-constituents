@@ -11,7 +11,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 import json
-from shared import get_model, extract_difference_vectors, CONTEXTS, LAYER
+from shared import get_model, extract_difference_vectors, get_residual, make_sentences, CONTEXTS, LAYER
 
 
 # Smolensky's words + a few obvious per-context additions, ungrouped
@@ -85,11 +85,45 @@ def run():
     print("\nSaved plots/exp2b_logit_lens_datadriven.png")
     plt.close()
 
+    # === Raw "with" and "without" heatmaps (safety check) ===
+    print("\nExtracting raw residuals for with/without sentences...")
+    sentences = make_sentences("coffee")
+    logit_matrix_with = np.zeros((len(words), len(CONTEXTS)))
+    logit_matrix_without = np.zeros((len(words), len(CONTEXTS)))
+    for j, ctx in enumerate(CONTEXTS):
+        with_sent, without_sent = sentences[ctx]
+        r_with = get_residual(model, with_sent, LAYER)
+        r_without = get_residual(model, without_sent, LAYER)
+        logits_with = project_to_vocab(model, r_with)
+        logits_without = project_to_vocab(model, r_without)
+        for i, tid in enumerate(token_ids):
+            logit_matrix_with[i, j] = logits_with[tid].item()
+            logit_matrix_without[i, j] = logits_without[tid].item()
+
+    for label, matrix, filename in [
+        ("with coffee", logit_matrix_with, "exp2b_logit_lens_with.png"),
+        ("without coffee", logit_matrix_without, "exp2b_logit_lens_without.png"),
+    ]:
+        fig, ax = plt.subplots(figsize=(8, max(8, len(words) * 0.35)))
+        sns.heatmap(
+            matrix, annot=True, fmt=".1f", cmap="RdBu_r",
+            xticklabels=CONTEXTS, yticklabels=words,
+            center=0, ax=ax,
+            cbar_kws={"label": "Logit score"},
+        )
+        ax.set_title(f"Logit Lens: \"the X {label}\" probe words (layer {LAYER})")
+        plt.tight_layout()
+        plt.savefig(f"plots/{filename}", dpi=150, bbox_inches="tight")
+        print(f"Saved plots/{filename}")
+        plt.close()
+
     # Save
     results = {
         "layer": LAYER,
         "words": words,
-        "logit_matrix": logit_matrix.tolist(),
+        "logit_matrix_difference": logit_matrix.tolist(),
+        "logit_matrix_with": logit_matrix_with.tolist(),
+        "logit_matrix_without": logit_matrix_without.tolist(),
     }
     with open("results/exp2b_logit_lens_datadriven.json", "w") as f:
         json.dump(results, f, indent=2)

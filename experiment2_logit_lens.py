@@ -9,7 +9,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 import json
-from shared import get_model, extract_difference_vectors, CONTEXTS, LAYER
+from shared import get_model, extract_difference_vectors, get_residual, make_sentences, CONTEXTS, LAYER
 
 
 # Probe words organized by expected pattern
@@ -49,8 +49,30 @@ def project_to_vocab(model, vec: torch.Tensor) -> torch.Tensor:
 def run():
     model = get_model()
 
+    # === Safety check: logits for "with" and "without" sentences individually ===
+    print("\n=== Safety check: raw logits BEFORE subtraction ===")
+    sentences = make_sentences("coffee")
+    raw_logits = {}  # {ctx: {"with": Tensor, "without": Tensor}}
+    for ctx, (with_sent, without_sent) in sentences.items():
+        r_with = get_residual(model, with_sent, LAYER)
+        r_without = get_residual(model, without_sent, LAYER)
+        raw_logits[ctx] = {
+            "with": project_to_vocab(model, r_with),
+            "without": project_to_vocab(model, r_without),
+        }
+
+    # Print top-20 tokens for each sentence
+    for ctx in CONTEXTS:
+        for condition in ("with", "without"):
+            logits = raw_logits[ctx][condition]
+            top_vals, top_ids = torch.topk(logits, 20)
+            sent = sentences[ctx][0] if condition == "with" else sentences[ctx][1]
+            print(f"\n  \"{sent}\" — top 20 next-token predictions:")
+            for tid, val in zip(top_ids, top_vals):
+                print(f"    {model.to_string([tid.item()]).strip():20s} {val.item():.2f}")
+
     # Extract coffee difference vectors
-    print("Extracting coffee difference vectors...")
+    print("\n\nExtracting coffee difference vectors...")
     delta_coffee = extract_difference_vectors(model, "coffee", LAYER)
 
     # Get token IDs for probe words
@@ -67,6 +89,26 @@ def run():
                 probe_categories.append(category)
 
     print(f"  {len(probe_words)} probe words resolved to single tokens")
+
+    # Probe logits for raw with/without sentences (safety check)
+    logit_matrix_with = np.zeros((len(probe_words), len(CONTEXTS)))
+    logit_matrix_without = np.zeros((len(probe_words), len(CONTEXTS)))
+    for j, ctx in enumerate(CONTEXTS):
+        for i, tid in enumerate(probe_ids):
+            logit_matrix_with[i, j] = raw_logits[ctx]["with"][tid].item()
+            logit_matrix_without[i, j] = raw_logits[ctx]["without"][tid].item()
+
+    print("\n=== Probe logits: 'with coffee' sentences ===")
+    print(f"{'word':15s}  {'cup':>7s}  {'can':>7s}  {'tree':>7s}  {'man':>7s}")
+    for i, word in enumerate(probe_words):
+        vals = "  ".join(f"{logit_matrix_with[i, j]:7.1f}" for j in range(len(CONTEXTS)))
+        print(f"{word:15s}  {vals}")
+
+    print("\n=== Probe logits: 'without coffee' sentences ===")
+    print(f"{'word':15s}  {'cup':>7s}  {'can':>7s}  {'tree':>7s}  {'man':>7s}")
+    for i, word in enumerate(probe_words):
+        vals = "  ".join(f"{logit_matrix_without[i, j]:7.1f}" for j in range(len(CONTEXTS)))
+        print(f"{word:15s}  {vals}")
 
     # Project each context's difference vector and collect probe logits
     logit_matrix = np.zeros((len(probe_words), len(CONTEXTS)))
@@ -135,15 +177,30 @@ def run():
     plt.close()
 
     # --- Save results ---
+    # Collect top-20 tokens for raw with/without sentences
+    raw_top_tokens = {}
+    for ctx in CONTEXTS:
+        for condition in ("with", "without"):
+            logits = raw_logits[ctx][condition]
+            top_vals, top_ids = torch.topk(logits, 20)
+            key = f"{ctx}_{condition}"
+            raw_top_tokens[key] = [
+                (model.to_string([tid.item()]).strip(), round(val.item(), 3))
+                for tid, val in zip(top_ids, top_vals)
+            ]
+
     results = {
         "layer": LAYER,
         "probe_words": probe_words,
         "probe_categories": probe_categories,
-        "logit_matrix": logit_matrix.tolist(),
-        "top_tokens_per_context": {
+        "logit_matrix_difference": logit_matrix.tolist(),
+        "logit_matrix_with": logit_matrix_with.tolist(),
+        "logit_matrix_without": logit_matrix_without.tolist(),
+        "top_tokens_per_context_difference": {
             ctx: [(t, round(v, 3)) for t, v in tokens]
             for ctx, tokens in top_tokens_per_context.items()
         },
+        "top_tokens_per_context_raw": raw_top_tokens,
         "logit_profile_correlation": corr.tolist(),
     }
     with open("results/exp2_logit_lens.json", "w") as f:
